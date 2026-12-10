@@ -32,6 +32,25 @@ def error_response(message="Error", status_code=400, data=None):
         response['data'] = data
     return jsonify(response), status_code
 
+# Longest value each text column can hold, and the words used in messages.
+TEXT_LIMITS = {'vendor_name': 150, 'vendor_code': 30, 'category_name': 100, 'color_name': 50, 'gender_name': 50, 'pattern_name': 50}
+TEXT_LABELS = {'vendor_name': 'Supplier name', 'vendor_code': 'Supplier code', 'category_name': 'Category name',
+               'color_name': 'Color name', 'gender_name': 'Gender name', 'pattern_name': 'Pattern name',
+               'size_value': 'Size', 'gst_rate': 'GST rate', 'status': 'Status'}
+
+
+def _number(value):
+    """A finite number from a number or numeric text, else None (booleans are not numbers)."""
+    import math
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        return None
+    return n if math.isfinite(n) else None
+
+
 def validate_json(*required_fields):
     """Decorator to validate JSON request body"""
     def decorator(f):
@@ -43,10 +62,21 @@ def validate_json(*required_fields):
             data = request.get_json()
             if not data:
                 return error_response("Empty request body", 400)
+
+            # Names and codes longer than their database column are refused with a clear message (not a 500).
+            for field, limit in TEXT_LIMITS.items():
+                value = data.get(field)
+                if isinstance(value, str) and len(value.strip()) > limit:
+                    return error_response(f"{TEXT_LABELS.get(field, field)} can have at most {limit} characters.", 400)
             
             for field in required_fields:
                 if field not in data or data[field] is None:
                     return error_response(f"Missing required field: {field}", 400)
+                # A required text value made only of spaces counts as empty; real values are saved without edge spaces.
+                if isinstance(data[field], str):
+                    data[field] = data[field].strip()
+                    if not data[field]:
+                        return error_response(f"{TEXT_LABELS.get(field, field)} cannot be empty.", 400)
             
             return f(*args, **kwargs)
         return decorated_function
