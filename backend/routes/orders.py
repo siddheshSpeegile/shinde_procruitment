@@ -3,7 +3,7 @@ import re
 from datetime import datetime, date
 from models import PurchaseOrder, Notification
 from database import db
-from utils import success_response, error_response, validate_json, require_permission, current_user_optional, has_permission
+from utils import success_response, error_response, validate_json, require_permission, current_user_optional, has_permission, check_order_input
 from audit_log import request_source
 
 orders_bp = Blueprint('orders', __name__, url_prefix='/api')
@@ -204,6 +204,9 @@ def create_order():
     # Validate products structure
     if not isinstance(products, list) or len(products) == 0:
         return error_response("products must be a non-empty list", 400)
+    problem = check_order_input(data, allow_zero_cost=request_source() == 'mobile')
+    if problem:
+        return error_response(problem, 400)
     
     # Orders from the mobile app are placed straight away. Orders from the admin panel (or any request we cannot
     # identify) wait for approval, unless the person creating it is allowed to approve.
@@ -411,8 +414,8 @@ def _payment_details(raw):
         amount = round(float(raw.get('amount')), 2)
     except (TypeError, ValueError):
         return None, "Enter the amount paid."
-    if not 0 < amount < 1e11:
-        return None, "The amount paid must be more than 0."
+    if not 0 < amount < 1e9:
+        return None, "The amount paid must be more than 0 and less than 100 crore."
     reference = re.sub(r'\s+', ' ', str(raw.get('reference') or '')).strip()
     if len(reference) > 100:
         return None, "The reference can have at most 100 characters."
@@ -460,6 +463,9 @@ def update_order_payment_status(po_id):
             return error_response(problem, 400)
     rows = PurchaseOrder.update_payment_status(po_id, payment_status, actor_id, payment)
 
+    if not rows and payment_status == 'paid' and PurchaseOrder.get_by_id(po_id):
+        # Another request marked it paid a moment earlier: the payment stays as that request recorded it.
+        return error_response("This order is already marked as paid, so its payment status cannot be changed.", 409)
     if rows:
         if old and old.get('payment_status') != payment_status:
             info = Notification.order_summary(po_id)
@@ -537,6 +543,9 @@ def edit_order(po_id):
     data = request.get_json()
     if not _clean_products(data.get('products')):
         return error_response("products must be a non-empty list", 400)
+    problem = check_order_input(data, allow_zero_cost=request_source() == 'mobile')
+    if problem:
+        return error_response(problem, 400)
     ok = PurchaseOrder.replace_order(po_id, data['order_date'], data['expected_delivery_date'], data.get('remarks', ''),
                                      data['products'], 'pending_approval', user['user_id'])
     if not ok:

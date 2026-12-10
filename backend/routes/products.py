@@ -3,7 +3,8 @@ import re
 from flask import Blueprint, request, make_response
 from PIL import Image, ImageOps
 from models import Brand, Product, ProductPhoto, Suggestions, Variant, Size, VariantSize, Vendor, Category, SubCategory, Gender, Pattern, Color, GstMaster
-from utils import success_response, error_response, validate_json
+from utils import success_response, error_response, validate_json, TEXT_LIMITS, TEXT_LABELS, _number
+from database import db
 
 MAX_PHOTOS = 4
 HEX_CODE_RE = re.compile(r'^#[0-9A-Fa-f]{6}$')
@@ -17,6 +18,44 @@ PHOTO_JPEG_QUALITY = 80
 VENDOR_LOGO_MAX_SIDE = 512
 
 products_bp = Blueprint('products', __name__, url_prefix='/api')
+
+
+def _name_taken(table, column, value, id_column=None, exclude_id=None):
+    """True when another row already has this name / code (capital letters do not matter)."""
+    sql = f"SELECT 1 FROM {table} WHERE LOWER(TRIM({column})) = LOWER(%s)"
+    params = [str(value).strip()]
+    if exclude_id is not None:
+        sql += f" AND {id_column} <> %s"
+        params.append(exclude_id)
+    return bool(db.execute_query(sql + " LIMIT 1", tuple(params)))
+
+
+def _check_name_update(data, field, table, id_column, exclude_id):
+    """For PUT routes: a name that is sent must not be blank, too long or already used. Returns an error response or None."""
+    if field not in data:
+        return None
+    value = data.get(field)
+    label = TEXT_LABELS.get(field, field)
+    if not isinstance(value, str) or not value.strip():
+        return error_response(f"{label} cannot be empty.", 400)
+    data[field] = value.strip()
+    if len(data[field]) > TEXT_LIMITS.get(field, 10**6):
+        return error_response(f"{label} can have at most {TEXT_LIMITS[field]} characters.", 400)
+    if _name_taken(table, field, data[field], id_column, exclude_id):
+        return error_response(f'{label} "{data[field]}" already exists.', 409)
+    return None
+
+
+def _price_problem(value):
+    """Product cost: a number from 0 up to (not including) 100 crore."""
+    n = _number(value)
+    if n is None:
+        return "Product cost must be a number."
+    if n < 0:
+        return "Product cost cannot be negative."
+    if n >= 1e9:
+        return "Product cost is too large."
+    return None
 
 
 
@@ -60,6 +99,8 @@ def get_color_hex():
 @validate_json('color_name')
 def create_color():
     data = request.get_json()
+    if _name_taken('color', 'color_name', data.get('color_name')):
+        return error_response(f'Color "{data.get("color_name")}" already exists.', 409)
     color_id = Color.create(data.get('color_name'), hex_code=data.get('hex_code', ''), updated_by=data.get('updated_by'))
     if color_id:
         return success_response({'color_id': color_id}, "Color created successfully", 201)
@@ -68,6 +109,9 @@ def create_color():
 @products_bp.route('/colors/<int:color_id>', methods=['PUT'])
 def update_color(color_id):
     data = request.get_json()
+    problem = _check_name_update(data, 'color_name', 'color', 'color_id', color_id)
+    if problem:
+        return problem
     allowed = ['color_name', 'hex_code']
     fields = {k: v for k, v in data.items() if k in allowed}
     rows = Color.update(color_id, updated_by=data.get('updated_by'), **fields)
@@ -102,6 +146,8 @@ def get_patterns():
 @validate_json('pattern_name')
 def create_pattern():
     data = request.get_json()
+    if _name_taken('pattern', 'pattern_name', data.get('pattern_name')):
+        return error_response(f'Pattern "{data.get("pattern_name")}" already exists.', 409)
     pattern_id = Pattern.create(data.get('pattern_name'), updated_by=data.get('updated_by'))
     if pattern_id:
         return success_response({'pattern_id': pattern_id}, "Pattern created successfully", 201)
@@ -110,6 +156,9 @@ def create_pattern():
 @products_bp.route('/patterns/<int:pattern_id>', methods=['PUT'])
 def update_pattern(pattern_id):
     data = request.get_json()
+    problem = _check_name_update(data, 'pattern_name', 'pattern', 'pattern_id', pattern_id)
+    if problem:
+        return problem
     allowed = ['pattern_name']
     fields = {k: v for k, v in data.items() if k in allowed}
     rows = Pattern.update(pattern_id, updated_by=data.get('updated_by'), **fields)
@@ -143,6 +192,8 @@ def get_genders():
 @validate_json('gender_name')
 def create_gender():
     data = request.get_json()
+    if _name_taken('gender', 'gender_name', data.get('gender_name')):
+        return error_response(f'Gender "{data.get("gender_name")}" already exists.', 409)
     gender_id = Gender.create(data.get('gender_name'), updated_by=data.get('updated_by'))
     if gender_id:
         return success_response({'gender_id': gender_id}, "Gender created successfully", 201)
@@ -151,6 +202,9 @@ def create_gender():
 @products_bp.route('/genders/<int:gender_id>', methods=['PUT'])
 def update_gender(gender_id):
     data = request.get_json()
+    problem = _check_name_update(data, 'gender_name', 'gender', 'gender_id', gender_id)
+    if problem:
+        return problem
     allowed = ['gender_name']
     fields = {k: v for k, v in data.items() if k in allowed}
     rows = Gender.update(gender_id, updated_by=data.get('updated_by'), **fields)
@@ -206,6 +260,8 @@ def create_category():
     names, problem = _sub_category_names(data)
     if problem:
         return problem
+    if _name_taken('category', 'category_name', data.get('category_name')):
+        return error_response(f'Category "{data.get("category_name")}" already exists.', 409)
     category_id = Category.create(data.get('category_name'), updated_by=data.get('updated_by'))
     if not category_id:
         return error_response("Failed to create category - name may already exist", 500)
@@ -218,6 +274,9 @@ def update_category(category_id):
     data = request.get_json() or {}
     if not Category.get_by_id(category_id):
         return error_response("Failed to update category - check the category_id exists", 404)
+    problem = _check_name_update(data, 'category_name', 'category', 'category_id', category_id)
+    if problem:
+        return problem
     names, problem = _sub_category_names(data)
     if problem:
         return problem
@@ -304,6 +363,11 @@ def get_vendors():
 def create_vendor():
     """Add a new vendor"""
     data = request.get_json()
+    code = data.get('vendor_code').strip() if isinstance(data.get('vendor_code'), str) else ''
+    if _name_taken('vendor', 'vendor_name', data.get('vendor_name')):
+        return error_response("A supplier with this name already exists.", 409)
+    if code and _name_taken('vendor', 'vendor_code', code):
+        return error_response("That supplier code is already used by another supplier.", 409)
  
     vendor_id = Vendor.create(
         vendor_name=data.get('vendor_name'),
@@ -333,6 +397,14 @@ def create_vendor():
 def update_vendor(vendor_id):
     """Edit an existing vendor - partial update, only sent fields change"""
     data = request.get_json()
+    problem = _check_name_update(data, 'vendor_name', 'vendor', 'vendor_id', vendor_id)
+    if problem:
+        return problem
+    if isinstance(data.get('vendor_code'), str) and data['vendor_code'].strip():
+        if len(data['vendor_code'].strip()) > TEXT_LIMITS['vendor_code']:
+            return error_response(f"Supplier code can have at most {TEXT_LIMITS['vendor_code']} characters.", 400)
+        if _name_taken('vendor', 'vendor_code', data['vendor_code'], 'vendor_id', vendor_id):
+            return error_response("That supplier code is already used by another supplier.", 409)
 
     # Only pass through fields that were actually included in the request -
     # do NOT default missing ones to '', or they'll silently overwrite
@@ -507,6 +579,9 @@ def create_product():
         price = float(form['price'])
     except ValueError:
         return error_response("price must be a number", 400)
+    problem = _price_problem(price)
+    if problem:
+        return error_response(problem, 400)
 
     try:
         vendor_id = int(form['vendor_id'])
@@ -625,6 +700,9 @@ def update_product(product_id):
     remarks = data.get('remarks', '')
     price = data.get('price', 0)
     status = data.get('status', 'active')
+    problem = _price_problem(price)
+    if problem:
+        return error_response(problem, 400)
 
     # Category / sub-category are only touched when the caller sends them (the mobile app does not).
     pair = None
@@ -864,6 +942,9 @@ def get_gst_rates():
 @validate_json('gst_rate')
 def create_gst_rate():
     data = request.get_json()
+    rate = _number(data.get('gst_rate'))
+    if rate is None or not 0 <= rate <= 100:
+        return error_response("GST rate must be a number between 0 and 100.", 400)
     gst_id = GstMaster.create(data.get('gst_rate'), description=data.get('description', ''), updated_by=data.get('updated_by'))
     if gst_id:
         return success_response({'gst_id': gst_id}, "GST rate created successfully", 201)
