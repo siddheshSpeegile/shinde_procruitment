@@ -51,6 +51,59 @@ def _number(value):
     return n if math.isfinite(n) else None
 
 
+def check_money(value, label, allow_zero=False, maximum=1e9):
+    """Returns an error text when `value` is not a usable money amount."""
+    n = _number(value)
+    if n is None:
+        return f"{label} must be a number."
+    if n < 0 or (n == 0 and not allow_zero):
+        return f"{label} must be more than 0." if not allow_zero else f"{label} cannot be negative."
+    if n >= maximum:
+        return f"{label} is too large."
+    return None
+
+
+def check_order_input(data, allow_zero_cost=False):
+    """Checks the dates and every size line of a purchase order. Returns an error text or None."""
+    from datetime import datetime, date, timedelta
+    def day(key, label):
+        try:
+            return datetime.strptime(str(data.get(key) or '')[:10], '%Y-%m-%d').date()
+        except ValueError:
+            return None
+    order_d, expected_d = day('order_date', 'Order date'), day('expected_delivery_date', 'Expected delivery date')
+    if not order_d:
+        return "Enter a valid order date (YYYY-MM-DD)."
+    if not expected_d:
+        return "Enter a valid expected delivery date (YYYY-MM-DD)."
+    if expected_d < order_d:
+        return "Expected delivery cannot be before the order date."
+    if order_d < date.today() - timedelta(days=365):
+        return "The order date cannot be more than a year in the past."
+    if not isinstance(data.get('products'), list):
+        return None
+    for product in data['products']:
+        for variant in (product or {}).get('variants') or []:
+            for size in (variant or {}).get('sizes') or []:
+                qty = _number(size.get('qty'))
+                if qty is None or qty <= 0 or qty != int(qty):
+                    return "Quantity must be a whole number above 0."
+                if qty > 10_000_000:
+                    return "Quantity is too large."
+                problem = check_money(size.get('cost'), "Cost", allow_zero=allow_zero_cost)
+                if problem:
+                    return problem
+                if size.get('mrp') not in (None, ''):
+                    problem = check_money(size.get('mrp'), "MRP", allow_zero=True)
+                    if problem:
+                        return problem
+                if size.get('gst') not in (None, ''):
+                    g = _number(size.get('gst'))
+                    if g is None or not 0 <= g <= 100:
+                        return "GST must be between 0 and 100."
+    return None
+
+
 def validate_json(*required_fields):
     """Decorator to validate JSON request body"""
     def decorator(f):

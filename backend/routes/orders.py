@@ -3,7 +3,7 @@ import re
 from datetime import datetime, date
 from models import PurchaseOrder, Notification
 from database import db
-from utils import success_response, error_response, validate_json, require_permission, current_user_optional, has_permission
+from utils import success_response, error_response, validate_json, require_permission, current_user_optional, has_permission, check_order_input
 from audit_log import request_source
 
 orders_bp = Blueprint('orders', __name__, url_prefix='/api')
@@ -204,6 +204,9 @@ def create_order():
     # Validate products structure
     if not isinstance(products, list) or len(products) == 0:
         return error_response("products must be a non-empty list", 400)
+    problem = check_order_input(data, allow_zero_cost=request_source() == 'mobile')
+    if problem:
+        return error_response(problem, 400)
     
     # Orders from the mobile app are placed straight away. Orders from the admin panel (or any request we cannot
     # identify) wait for approval, unless the person creating it is allowed to approve.
@@ -537,6 +540,9 @@ def edit_order(po_id):
     data = request.get_json()
     if not _clean_products(data.get('products')):
         return error_response("products must be a non-empty list", 400)
+    problem = check_order_input(data, allow_zero_cost=request_source() == 'mobile')
+    if problem:
+        return error_response(problem, 400)
     ok = PurchaseOrder.replace_order(po_id, data['order_date'], data['expected_delivery_date'], data.get('remarks', ''),
                                      data['products'], 'pending_approval', user['user_id'])
     if not ok:
