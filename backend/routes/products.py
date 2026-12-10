@@ -46,6 +46,18 @@ def _check_name_update(data, field, table, id_column, exclude_id):
     return None
 
 
+def _price_problem(value):
+    """Product cost: a number from 0 up to (not including) 100 crore."""
+    n = _number(value)
+    if n is None:
+        return "Product cost must be a number."
+    if n < 0:
+        return "Product cost cannot be negative."
+    if n >= 1e9:
+        return "Product cost is too large."
+    return None
+
+
 
 # ---------- Color ----------
  
@@ -567,6 +579,9 @@ def create_product():
         price = float(form['price'])
     except ValueError:
         return error_response("price must be a number", 400)
+    problem = _price_problem(price)
+    if problem:
+        return error_response(problem, 400)
 
     try:
         vendor_id = int(form['vendor_id'])
@@ -685,6 +700,9 @@ def update_product(product_id):
     remarks = data.get('remarks', '')
     price = data.get('price', 0)
     status = data.get('status', 'active')
+    problem = _price_problem(price)
+    if problem:
+        return error_response(problem, 400)
 
     # Category / sub-category are only touched when the caller sends them (the mobile app does not).
     pair = None
@@ -924,6 +942,9 @@ def get_gst_rates():
 @validate_json('gst_rate')
 def create_gst_rate():
     data = request.get_json()
+    rate = _number(data.get('gst_rate'))
+    if rate is None or not 0 <= rate <= 100:
+        return error_response("GST rate must be a number between 0 and 100.", 400)
     gst_id = GstMaster.create(data.get('gst_rate'), description=data.get('description', ''), updated_by=data.get('updated_by'))
     if gst_id:
         return success_response({'gst_id': gst_id}, "GST rate created successfully", 201)
