@@ -1445,7 +1445,8 @@ class PurchaseOrder:
             payment_date = %s, payment_mode = %s, payment_amount = %s,
             payment_reference = %s, payment_remarks = %s, paid_by = %s
         WHERE po_id = %s
-        """
+        """ + (" AND payment_status <> 'paid'" if payment_status == 'paid' else "")
+        # "AND payment_status <> 'paid'" makes the first of several simultaneous requests the only one that succeeds.
         p = payment or {}
         return db.execute_update(query, (
             payment_status, updated_by,

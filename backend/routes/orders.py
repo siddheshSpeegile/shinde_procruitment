@@ -414,8 +414,8 @@ def _payment_details(raw):
         amount = round(float(raw.get('amount')), 2)
     except (TypeError, ValueError):
         return None, "Enter the amount paid."
-    if not 0 < amount < 1e11:
-        return None, "The amount paid must be more than 0."
+    if not 0 < amount < 1e9:
+        return None, "The amount paid must be more than 0 and less than 100 crore."
     reference = re.sub(r'\s+', ' ', str(raw.get('reference') or '')).strip()
     if len(reference) > 100:
         return None, "The reference can have at most 100 characters."
@@ -463,6 +463,9 @@ def update_order_payment_status(po_id):
             return error_response(problem, 400)
     rows = PurchaseOrder.update_payment_status(po_id, payment_status, actor_id, payment)
 
+    if not rows and payment_status == 'paid' and PurchaseOrder.get_by_id(po_id):
+        # Another request marked it paid a moment earlier: the payment stays as that request recorded it.
+        return error_response("This order is already marked as paid, so its payment status cannot be changed.", 409)
     if rows:
         if old and old.get('payment_status') != payment_status:
             info = Notification.order_summary(po_id)
