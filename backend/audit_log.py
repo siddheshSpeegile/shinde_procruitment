@@ -14,7 +14,7 @@ from utils import user_id_from_token
 
 CHANGING = ('POST', 'PUT', 'PATCH', 'DELETE')
 # Not worth logging: they only mark things read or look up prices.
-SKIP = ('/api/audit-logs', '/api/notifications/read', '/api/pricing/last-batch')
+SKIP = ('/api/audit-logs', '/api/notifications/read', '/api/pricing/last-batch', '/api/orders/check-duplicates')
 SKIP_PREFIX = ('/api/order-drafts',)  # saving a draft is not a business change
 SECRET = re.compile(r'pass(word)?|secret|token', re.I)
 MAX_DETAILS = 4000  # characters
